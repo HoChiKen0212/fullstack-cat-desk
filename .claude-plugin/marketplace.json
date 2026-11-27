@@ -1,0 +1,5 @@
+{
+  "name": "fullstack-cat-desk",
+  "owner": { "name": "HoChiKen0212" },
+  "plugins": [{ "name": "fullstack-cat-desk", "source": "./" }]
+}

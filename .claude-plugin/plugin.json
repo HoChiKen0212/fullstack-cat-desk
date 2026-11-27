@@ -1,0 +1,6 @@
+{
+  "name": "fullstack-cat-desk",
+  "version": "0.1.0",
+  "description": "A developer cat at a full-stack desk behind the chat, in light and dark: it types with you, sprints while Claude works, and wears stickers for the stack you use.",
+  "types": "./types/index.d.ts"
+}
