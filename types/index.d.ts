@@ -30,6 +30,17 @@ export type Proc = {
   done: number
 }
 
+/**
+ * The activity widget: one heatmap cell per finished turn, a ring of 70
+ * (cell = turn mod 70), each 0 (none yet) to 4; the turns finished; the last
+ * turn's length in tenths of a second, -1 before the first.
+ */
+export type Activity = {
+  cells: number[]
+  turns: number
+  last: number
+}
+
 /** Detected technologies and their scores, by sticker id. */
 export type Stack = Record<string, number>
 
@@ -40,6 +51,7 @@ declare module 'claude-code' {
       pulse: Shaped<Pulse>
       proc: Shaped<Proc>
       stack: Shaped<Stack>
+      activity: Shaped<Activity>
     }
   }
 }

@@ -1,12 +1,16 @@
 # fullstack-cat-desk
 
-A backdrop mod for Claude Code's desktop and mobile apps, in light and dark. A black-and-white tuxedo cat sits at a full-stack desk in the bottom-right corner: a code editor and a portrait log monitor, a glowing keyboard, a steaming mug. Its paws strike and spring back with every key you press, sprints while Claude works (fast logs, glinting glasses, an amber and cyan LED strip), and collects espresso cups, sticky notes and stars in its window as the context fills. These clear when the chat compacts.
+A backdrop mod for Claude Code's desktop and mobile apps, in light and dark. A doodled tuxedo cat codes at a desk in the bottom-right corner: a monitor, a glass PC tower with RGB fans, a mug, a window whose night sky deepens as the context fills. Its paws strike and spring back with every key you press, and glyphs float up off the keyboard. While Claude works the cat types by itself with happy eyes and the LED strip under the desk glows; while it waits the monitor sleeps with a :3. Espresso cups and sticky notes collect as the context fills.
 
-A plaque hangs top-left with the context fill and READY, TYPING or BUILDING, plus an estimate of what a prompt costs.
+A plaque hangs top-left with the context fill, READY, BUILD or DONE, and an estimate of what a prompt costs. Under it a pipeline panel lights the stage Claude is on (thinking, a tool, streaming) with packets, a throughput wave and CPU and token bars, a turn timer that runs while Claude works, and a 12-bar token equalizer that dances through thinking, tools and streaming, then settles green as a turn ends.
 
-Die-cut stickers float in the open space above the desk, bobbing and tilting, and show the stack you work in, found from your prompts, the files Claude touches and the commands it runs. TypeScript, React, C# / .NET and Docker show until something else is found.
+Top-right, a developer activity card: a heatmap that lights a cell for each finished turn, brighter the more tools and typing went into it, with a ripple across the grid, and the next cell warming as you type; beside it a code minimap that scrolls faster as you type or Claude writes. It hides on a narrow window.
 
-Sound is off until you turn it on from the speaker in the title bar. It plays key clicks while you type, a purr and lo-fi hum while Claude works, and a chime when it finishes.
+Die-cut stickers float above the desk, bobbing, and shy away from the pointer on springs, tilting as they go. They show the stack you work in, found from your prompts, the files Claude touches and the commands it runs. TypeScript, React, C# / .NET and Docker show until something else is found.
+
+Sound is off until you turn it on from the speaker in the title bar. Each tool call plays a burst of keyboard typing, a prompt plays a key and return, and a finished turn a chime.
+
+Built like the theme examples: the picture is a still SVG drawn again only when the context or the stickers change, never while Claude works; all that moves with the work is drawn on the GPU from the shader's values, and the theme is set once.
 
 ## Install
 

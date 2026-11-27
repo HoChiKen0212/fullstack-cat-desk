@@ -1,73 +1,67 @@
 import { atom, read, update } from 'claude-code'
 import type { CoreEngineInterface, Register, StateDollar, ThemeSetArgs, ThemeSound, Timer, TurnStepChunk } from 'claude-code'
 
-import type { Desk, Proc } from '../types'
+import type { Activity, Desk, Proc } from '../types'
 import { makeColors } from './make-colors.js'
 import { PALETTE } from './palette'
-import { scene } from './scene'
+import { HEAT_CELLS, scene } from './scene'
 import { DEFAULT_STACK, SLOTS, addScores, scoreText, topStack } from './stickers'
+
+// Built the way the theme examples build theirs: the theme, with its sound,
+// is set once, as the session starts; the picture is a still SVG drawn again
+// only when what it shows changes, and never while Claude works; everything
+// that moves with the work is the shader's, fed by the Shader's values, which
+// change without a redraw.
 
 const PLUGIN = 'fullstack-cat-desk'
 
-// What the scene shows. It redraws when one of these changes: never on a
-// keystroke, which only the shader hears through the pulse. (typing stays
-// false: flipping it redrew the whole picture as the person started to type.)
+// What the picture shows: the context, the cost estimate and the stickers.
+// (busy only holds the picture still while a turn runs; typing stays false.)
 const desk = atom({ plugin: 'fullstack-cat-desk', key: 'desk' } as const, { percent: 0, busy: false, typing: false, costs: [], shown: [...DEFAULT_STACK] } as Desk, { shape: 'desk-1' })
+// Keystrokes, for the shader alone.
 const pulse = atom({ plugin: 'fullstack-cat-desk', key: 'pulse' } as const, { keys: 0 }, { shape: 'pulse-2' })
-// What Claude is doing, for the process pipeline the picture draws. Each
-// change redraws the whole picture, so it changes as seldom as it can: no
-// streaming rate (rate stays 0), and a phase holds for PHASE_MIN_MS.
+// What Claude is doing, for the shader alone. (rate stays 0.)
 const proc = atom({ plugin: 'fullstack-cat-desk', key: 'proc' } as const, { phase: 0, rate: 0, done: 0 } as Proc, { shape: 'proc-1' })
 // Every technology's running score; only the top few reach the desk.
 const stack = atom({ plugin: 'fullstack-cat-desk', key: 'stack' } as const, {} as Record<string, number>, { shape: 'stack-1' })
+// The activity widget: a heatmap cell per finished turn and the last turn's
+// length. The picture shows it, so it changes only as a turn ends.
+const activity = atom({ plugin: 'fullstack-cat-desk', key: 'activity' } as const, { cells: new Array<number>(HEAT_CELLS).fill(0), turns: 0, last: -1 } as Activity, { shape: 'activity-1' })
 
 const KEEP_COSTS = 6
 // The key count wraps here; desk.ts reads it mod the same (WRAP).
 const KEY_WRAP = 64
-// Process phases, as scene.ts draws them (its P0-P4 classes).
+// What Claude is doing; desk.ts lights each as its own value.
 const PHASE = { standby: 0, thinking: 1, tool: 2, streaming: 3, complete: 4 } as const
-// How long the completion pulse shows before the pipeline goes back to standby.
+// How long the completion shows before the pipeline goes back to standby.
 const COMPLETE_MS = 2200
 // Finished turns wrap here.
 const DONE_WRAP = 8
-// The shortest a phase shows before the next replaces it. A run of tool
-// calls flips between thinking and a tool many times a second; each flip
-// would redraw the picture, so the flips in between are dropped and the
-// latest wins.
-const PHASE_MIN_MS = 900
+// The shortest a phase shows before the next replaces it, so a run of tool
+// calls doesn't strobe the status; the latest wins.
+const PHASE_MIN_MS = 500
 
 const { theme, problems } = makeColors(PALETTE)
 
 // Sound plays only once the person turns it on from the speaker in the title
-// bar: short cues, a chime when the build finishes, and while Claude works the
-// clatter of a mechanical keyboard. Changing the ambience means setting the
-// whole theme again, so it changes only as a turn starts and ends, never on
-// the person's own keystrokes.
+// bar. The app plays a cue on each event, so the work sounds like typing: a
+// burst of keys on each tool call, a key and the return as a prompt goes, a
+// chime when the build finishes. No ambience: changing one means setting the
+// whole theme again.
+// One keycap: a click of filtered noise.
 const KEY = { wave: 'white', gain: 0.03, attack: 0.002, release: 0.018, filter: { type: 'bandpass', hz: 3000 } } as const
-const CUES: ThemeSound['cues'] = {
-  send: { layers: [{ ...KEY, gain: 0.07, filter: { type: 'bandpass', hz: 1800 } }, { wave: 'sine', notes: [660], gain: 0.03, attack: 0.002, release: 0.08 }] },
-  tool: { layers: [{ ...KEY, gain: 0.04, filter: { type: 'highpass', hz: 4200 } }] },
-  done: { layers: [{ wave: 'bell', notes: [784, 988, 1319], step: 0.09, gain: 0.06, attack: 0.004, release: 0.9 }] },
-  compact: { layers: [{ wave: 'pink', gain: 0.05, attack: 0.08, release: 0.5, filter: { type: 'lowpass', hz: 900 } }] },
-  click: { layers: [{ ...KEY, gain: 0.05 }] },
-}
-
-type Mood = 'idle' | 'work'
-const SOUNDS: Record<Mood, ThemeSound> = {
-  idle: { cues: CUES },
-  // Typing: quick clicks (the keycaps), a duller thock under them, and now
-  // and then the space bar.
-  work: {
-    ambience: {
-      layers: [
-        { ...KEY, scatter: 9, gain: 0.035, pan: 0.2 },
-        { ...KEY, scatter: 6, gain: 0.028, filter: { type: 'bandpass', hz: 2100 }, pan: -0.2 },
-        { ...KEY, scatter: 4, gain: 0.03, release: 0.03, filter: { type: 'lowpass', hz: 700 } },
-        { ...KEY, scatter: 0.6, gain: 0.04, release: 0.05, filter: { type: 'bandpass', hz: 450 } },
-      ],
-      reverb: 0.06,
-    },
-    cues: CUES,
+// A run of keys: a tick for each, a little different every time, a duller
+// thock under them, and noise that rattles at the same pace.
+const TICKS = { wave: 'square', notes: [2900, 3400, 2500, 3100, 3700, 2700, 3300], step: 0.06, gain: 0.012, attack: 0.002, release: 0.014, filter: { type: 'bandpass', hz: 3000 } } as const
+const THOCKS = { wave: 'triangle', notes: [180, 150, 200, 165, 190, 140, 175], step: 0.06, gain: 0.03, attack: 0.002, release: 0.03, filter: { type: 'lowpass', hz: 600 } } as const
+const RATTLE = { ...KEY, gain: 0.025, release: 0.4, tremolo: { hz: 16.7, depth: 1 } } as const
+const SOUND: ThemeSound = {
+  cues: {
+    send: { layers: [{ ...KEY, gain: 0.07, filter: { type: 'bandpass', hz: 1800 } }, { ...KEY, gain: 0.05, release: 0.05, filter: { type: 'lowpass', hz: 700 } }, { wave: 'sine', notes: [660], gain: 0.03, attack: 0.002, release: 0.08 }] },
+    tool: { layers: [TICKS, THOCKS, RATTLE] },
+    done: { layers: [{ wave: 'bell', notes: [784, 988, 1319], step: 0.09, gain: 0.06, attack: 0.004, release: 0.9 }] },
+    compact: { layers: [{ wave: 'pink', gain: 0.05, attack: 0.08, release: 0.5, filter: { type: 'lowpass', hz: 900 } }] },
+    click: { layers: [{ ...KEY, gain: 0.05 }] },
   },
 }
 
@@ -75,38 +69,42 @@ const SOUNDS: Record<Mood, ThemeSound> = {
 const LOOK: ThemeSetArgs = { colors: theme, backdrop: { scene: 'cat-desk', glass: { blur: 14, opacity: 0.66 } } }
 
 // Module state: stickers that just arrived, the bar's last fill, the context
-// when the current turn began, and the timer that ends the completion pulse.
+// when the current turn began, and the timer that ends the completion.
 let completeTimer: Timer | undefined
 let barFrom = 0
 let lastShown: string[] = []
-let fresh: string[] = []
 let turnBefore: number | undefined
 // When the phase last changed, and the change waiting its turn.
 let phaseAt = 0
 let phaseTimer: Timer | undefined
 let phaseNext: number | undefined
+// The picture last drawn and what it was drawn from, so a draw with the same
+// inputs hands back the very same source and the app keeps the picture.
+let still: { key: string; source: string; alt: string; count: number; head: number } | undefined
+// What the turn under way has done so far, for its heatmap cell: when it
+// began, its tool calls, and the keys typed since the last turn ended.
+let turnAt: number | undefined
+let toolCalls = 0
+let keysTyped = 0
 
-// Which ambience is set, and whether sound was refused (then the look is set
-// once, silent, and never again).
-let mood: Mood | undefined
-let soundOk = true
+// How bright a turn's cell is, 1 to 4: its tool calls, and the typing that
+// led to it (thirty keys count as one call).
+const levelOf = (tools: number, keys: number, aborted: boolean) => {
+  const work = tools + keys / 30
+  if (aborted || work < 1) {
+    return 1
+  }
+  return work < 4 ? 2 : work < 9 ? 3 : 4
+}
 
-// Every set names the whole theme again, so it is set only when the mood
-// changes: at the session's start, and as a turn starts and ends.
-const setLook = async ($: CoreEngineInterface, next: Mood) => {
-  if (mood === next || (!soundOk && mood !== undefined)) {
-    return
+// Sets the theme with its sound, or without if the sound is refused.
+const setLook = async ($: CoreEngineInterface) => {
+  try {
+    return await $.theme.set({ ...LOOK, sound: SOUND })
+  } catch (error) {
+    $.ui.log(`${PLUGIN}: sound left out (${String(error)})`)
+    return await $.theme.set(LOOK)
   }
-  mood = next
-  if (soundOk) {
-    try {
-      return await $.theme.set({ ...LOOK, sound: SOUNDS[next] })
-    } catch (error) {
-      soundOk = false
-      $.ui.log(`${PLUGIN}: sound left out (${String(error)})`)
-    }
-  }
-  return await $.theme.set(LOOK)
 }
 
 const patch = async ($: StateDollar, change: Partial<Desk>) => {
@@ -214,6 +212,31 @@ const average = (costs: readonly number[]) => {
   return good.length === 0 ? undefined : good.reduce((a, b) => a + b, 0) / good.length
 }
 
+// The still picture for the desk as it is: the same source as last time
+// unless the context, the estimate or the stickers changed. A sticker that
+// wasn't there last draw slaps on; the first draw has none new.
+const picture = (d: Desk, a: Activity) => {
+  const shown = d.shown.slice(0, SLOTS)
+  const perPrompt = average(d.costs)
+  const key = JSON.stringify([d.percent, perPrompt === undefined ? -1 : Math.round(perPrompt / 100), shown, a.cells.join(''), a.turns, a.last])
+  if (still !== undefined && still.key === key) {
+    return still
+  }
+  const fresh = lastShown.length === 0 ? [] : shown.filter(id => !lastShown.includes(id))
+  lastShown = shown
+  const from = barFrom
+  barFrom = d.percent
+  still = {
+    key,
+    source: scene({ percent: d.percent, fromPercent: from, perPrompt, stack: shown, fresh, cells: a.cells, turns: a.turns, last: a.last < 0 ? undefined : a.last / 10 }),
+    alt: `A tuxedo cat coding at a desk, a process pipeline beside it, an activity heatmap of ${a.turns} turns; context ${d.percent}% full; stickers: ${shown.join(', ')}`,
+    count: shown.length,
+    // The cell the next turn lights; the shader blooms the one before it.
+    head: a.turns % HEAT_CELLS,
+  }
+  return still
+}
+
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     const unpainted = problems.find(line => line.startsWith("Desktop won't paint"))
@@ -227,15 +250,17 @@ export const register: Register = on => {
     await update($, desk, d => ({ ...d, busy: false, typing: false, shown }))
     await forcePhase($, { phase: PHASE.standby, rate: 0 })
     lastShown = []
-    mood = undefined
-    const set = await setLook($, 'idle')
-    if (set !== undefined && !set.isDrawn) {
+    still = undefined
+    const set = await setLook($)
+    if (!set.isDrawn) {
       $.ui.status(set.reason)
     }
     await setPercent($, context.percent)
     return next(e)
   })
 
+  // The context climbs while Claude works; the picture takes it up when the
+  // turn ends (it is held still till then).
   on('session.measure', async ($, e, next) => {
     if (e.changed.includes('context')) {
       await setPercent($, e.context.percent)
@@ -243,13 +268,14 @@ export const register: Register = on => {
     return next(e)
   })
 
-  // The main loop's turns: Claude takes the keyboard and the desk sprints.
+  // The main loop's turns: Claude takes the keyboard.
   on('turn.start', async ($, e, next) => {
     if (e.agentId === undefined) {
       const { context } = await $.session.usage()
       turnBefore = context.tokens
+      turnAt = performance.now()
+      toolCalls = 0
       await patch($, { busy: true, typing: false })
-      await setLook($, 'work')
       completeTimer?.cancel()
       completeTimer = undefined
       await forcePhase($, { phase: PHASE.thinking, rate: 0 })
@@ -277,10 +303,25 @@ export const register: Register = on => {
       const { context } = await $.session.usage()
       const before = turnBefore
       turnBefore = undefined
+      if (!e.isAborted && typeof e.answer === 'string') {
+        await score($, e.answer, 0.5).catch((error: unknown) => $.ui.log(`${PLUGIN}: stack scoring skipped (${String(error)})`))
+      }
+      // The turn's heatmap cell and length, written while the picture is
+      // still held, so the one redraw below shows them too.
+      const took = turnAt === undefined ? undefined : (performance.now() - turnAt) / 1000
+      const level = levelOf(toolCalls, keysTyped, e.isAborted)
+      turnAt = undefined
+      toolCalls = 0
+      keysTyped = 0
+      await update($, activity, a => {
+        const cells = a.cells.length === HEAT_CELLS ? [...a.cells] : new Array<number>(HEAT_CELLS).fill(0)
+        cells[a.turns % HEAT_CELLS] = level
+        return { cells, turns: a.turns + 1, last: took === undefined ? a.last : Math.min(9999, Math.round(took * 10)) }
+      }).catch((error: unknown) => $.ui.log(`${PLUGIN}: activity skipped (${String(error)})`))
       const now = await read($, desk)
       const costs = before !== undefined && context.tokens !== undefined ? [...now.costs, context.tokens - before].slice(-KEEP_COSTS) : now.costs
+      // One redraw for the turn: the new context, estimate and stickers.
       await patch($, { busy: false, costs, percent: Math.max(0, Math.min(100, Math.round(context.percent ?? now.percent))) })
-      await setLook($, 'idle')
       const p = await read($, proc)
       await forcePhase($, { phase: PHASE.complete, rate: 0, done: (p.done + 1) % DONE_WRAP })
       completeTimer?.cancel()
@@ -290,19 +331,16 @@ export const register: Register = on => {
           await setProc($, { phase: PHASE.standby })
         }
       })
-      if (!e.isAborted && typeof e.answer === 'string') {
-        await score($, e.answer, 0.5)
-      }
     }
     return result
   })
 
   // Every keystroke counts, with no debounce: the shader strikes the next paw
   // for each one it sees. The count goes first, before the edit lands, so the
-  // paw moves as soon as the key does. Only the shader's value changes: the
-  // picture and the theme stay as they are, so the paws never wait on a redraw.
+  // paw moves as soon as the key does. Only the shader's value changes.
   on('prompt.edit', async ($, e, next) => {
     void update($, pulse, p => ({ keys: (p.keys + 1) % KEY_WRAP })).catch(() => undefined)
+    keysTyped++
     return next(e)
   })
 
@@ -319,6 +357,7 @@ export const register: Register = on => {
   // A running tool lights the TOOL / EXEC stage until it returns.
   on('tool.call', async ($, e, next) => {
     void setPhase($, PHASE.tool).catch(quiet($))
+    toolCalls++
     const result = await next(e)
     void setPhase($, PHASE.thinking).catch(quiet($))
     void score($, toolText(e), 1.5).catch((error: unknown) => $.ui.log(`${PLUGIN}: stack scoring skipped (${String(error)})`))
@@ -333,24 +372,18 @@ export const register: Register = on => {
     const d = await read($, desk)
     const p = await read($, pulse)
     const pr = await read($, proc)
-    const shown = d.shown.slice(0, SLOTS)
-
-    // A sticker that wasn't there last draw slaps on; the first draw has none new.
-    if (shown.join() !== lastShown.join()) {
-      fresh = lastShown.length === 0 ? [] : shown.filter(id => !lastShown.includes(id))
-      lastShown = shown
-    }
-    const from = barFrom
-    barFrom = d.percent
-    const status = d.busy ? 'Claude is building' : d.typing ? 'you are typing' : 'ready'
+    const a = await read($, activity)
+    // While Claude works the picture holds still: what changed waits for the
+    // turn's end.
+    const pic = d.busy && still !== undefined ? still : picture(d, a)
+    const phase = Math.round(pr.phase)
 
     return (
-      <Shader module="./desk.ts" values={{ keys: p.keys, busy: d.busy ? 1 : 0, stickers: shown.length }}>
-        <Svg
-          source={scene({ percent: d.percent, fromPercent: from, busy: d.busy, typing: d.typing, perPrompt: average(d.costs), stack: shown, fresh, phase: pr.phase, rate: pr.rate })}
-          alt={`A developer cat at a desk with two monitors, ${status}; context ${d.percent}% full; stickers: ${shown.join(', ')}`}
-          isInteractive
-        />
+      <Shader
+        module="./desk.ts"
+        values={{ keys: p.keys, think: phase === PHASE.thinking ? 1 : 0, tool: phase === PHASE.tool ? 1 : 0, stream: phase === PHASE.streaming ? 1 : 0, done: phase === PHASE.complete ? 1 : 0, stickers: pic.count, head: pic.head }}
+      >
+        <Svg source={pic.source} alt={pic.alt} isInteractive />
       </Shader>
     )
   })
